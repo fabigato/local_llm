@@ -465,6 +465,14 @@ After changing the env var, recreate the container so it picks it up:
 docker compose up -d --force-recreate openclaw
 ```
 
+### Combining two images (`image_combine`)
+The bundled comfy plugin takes at most one reference image (`edit.maxInputImages: 1` in its provider), so `image_generate` can't condition on two. A small local plugin, [.openclaw/extensions/image-combine](.openclaw/extensions/image-combine/index.js), adds an `image_combine` tool that runs [qwen_edit_combine_api.json](.openclaw/workflows/qwen_edit_combine_api.json) on ComfyUI itself. It's the edit workflow with one more `LoadImage`, node `124`, wired into `132 TextEncodeQwenImageEditPlus.image2`. Same `Qwen-Rapid-AIO-v2` checkpoint and sampler settings, but a random seed each run (node `75`) and optional width and height (node `148`).
+
+- The tool is available to sessions whose OpenClaw tool policy allows `image_combine`. Telegram access follows the gateway’s channel settings.
+- **Wiring in `openclaw.json`:** `plugins.allow` has `image-combine`, `plugins.load.paths` points at `/home/node/.openclaw/extensions/image-combine`, the config sits under `plugins.entries.image-combine.config`, and `tools.alsoAllow` has `image_combine`. The `coding` tools profile is an allowlist that drops plugin tools, so `tools.alsoAllow` adds this tool to the profile. The poll budget is its own `timeoutMs` (1500000), not the comfy plugin's. Config changes need `docker restart openclaw`.
+- **Inputs** must be under `~/.openclaw/media` or the workspace. Outputs go to `~/.openclaw/media/tool-image-combine/`, and the agent attaches them with the `MEDIA:` line the tool returns.
+- The tool call blocks for the whole job (~7+ min), so that chat is busy until it's done.
+
 ### Hide openclaw models from users
 You can't group them all under openclaw. Whether a model comes from ollama directly or openclaw, it's still just one model in the list. Permissions per model should be managed separately, using RBAC, so you can manually mark each openclaw model as private, only for some users and the rest as public or assign access to a group
 
