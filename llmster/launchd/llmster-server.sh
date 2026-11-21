@@ -81,7 +81,7 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
 LMS="$HOME/.lmstudio/bin/lms"
 LOCATION_JSON="$HOME/.lmstudio/.internal/llmster-install-location.json"
-LOG=/var/log/llmster-server.log
+LOG=/var/log/llmster-server/wrapper.log
 
 PORT=1234
 BIND=127.0.0.1

@@ -63,8 +63,10 @@ cd ~/repos/local_llm/llmster/launchd
 sudo install -o root -g wheel -m 755 llmster-server.sh /usr/local/sbin/llmster-server.sh
 sudo install -o root -g wheel -m 644 com.local.llmster.plist /Library/LaunchDaemons/com.local.llmster.plist
 sudo install -o root -g wheel -m 644 llmster.newsyslog.conf /etc/newsyslog.d/llmster.conf
-sudo touch /var/log/llmster-server.log /var/log/llmster-server.launchd.log
-sudo chown fabigato:staff /var/log/llmster-server.log /var/log/llmster-server.launchd.log
+# The log DIRECTORY must be owned by fabigato, not just the files: launchd
+# opens StandardOutPath as the job's user before exec, so a swept /var/log
+# otherwise means EX_CONFIG (78) with nothing logged. See the plist.
+sudo install -d -o fabigato -g staff -m 755 /var/log/llmster-server
 
 # 3. Start
 sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.llmster.plist
@@ -74,8 +76,8 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.llmster.plist
 
 ```sh
 sudo launchctl print system/com.local.llmster | grep -E 'state|pid|last exit'
-tail -f /var/log/llmster-server.log          # wrapper: start, server, load
-tail -f /var/log/llmster-server.launchd.log  # llmster's own console
+tail -f /var/log/llmster-server/wrapper.log  # wrapper: start, server, load
+tail -f /var/log/llmster-server/launchd.log  # llmster's own console
 
 lms ps                                       # what's loaded
 curl -s 127.0.0.1:1234/v1/models
@@ -99,7 +101,7 @@ the memory, pause the watchdog first:
 ```sh
 touch ~/.lmstudio/watchdog.pause && lms unload qwen3.8-27b
 rm ~/.lmstudio/watchdog.pause       # the watchdog reloads it within 30 s
-grep watchdog /var/log/llmster-server.log   # what it has done
+grep watchdog /var/log/llmster-server/wrapper.log   # what it has done
 ```
 
 The timings (check interval, idle purge, back-off) are variables at the top of
