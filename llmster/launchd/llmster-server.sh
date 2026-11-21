@@ -81,7 +81,14 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
 LMS="$HOME/.lmstudio/bin/lms"
 LOCATION_JSON="$HOME/.lmstudio/.internal/llmster-install-location.json"
-LOG=/var/log/llmster-server/wrapper.log
+# Logging is this script's job, not launchd's: the plist deliberately sets no
+# StandardOutPath, because launchd opening it as fabigato before exec is what
+# took this daemon down for ~29 h on 2026-11-20. See the long note there.
+# /usr/local/var/log is owned fabigato:staff and /usr/local is untouched by the
+# macOS installer, so the directory below can always be recreated from here.
+LOGDIR=/usr/local/var/log/llmster
+LOG="$LOGDIR/wrapper.log"      # this wrapper's own messages
+CONSOLE="$LOGDIR/console.log"  # llmster's console, chatty at DEBUG
 
 PORT=1234
 BIND=127.0.0.1
@@ -98,6 +105,16 @@ PURGE_IDLE=3600                    # purge KV after this long with no request
 PURGE_SLACK=$((2 * 1024 ** 3))     # ...if the worker holds this much over the weights
 RETRY_AFTER=300                    # back-off after a failed load
 PAUSE_FILE="$HOME/.lmstudio/watchdog.pause"   # touch it to stop the watchdog acting
+
+mkdir -p "$LOGDIR" 2>/dev/null
+
+# llmster inherits our stdout/stderr, so this is what captures its console.
+# Guarded on purpose: if the redirect cannot be made the server still starts,
+# with its console going wherever launchd sends it, rather than the shell dying
+# on a failed redirect and taking the service with it.
+if : >>"$CONSOLE" 2>/dev/null; then
+	exec >>"$CONSOLE" 2>&1
+fi
 
 log() { print -r -- "$(date '+%Y-%m-%d %H:%M:%S') $*" >>"$LOG" 2>/dev/null; }
 

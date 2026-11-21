@@ -63,21 +63,41 @@ cd ~/repos/local_llm/llmster/launchd
 sudo install -o root -g wheel -m 755 llmster-server.sh /usr/local/sbin/llmster-server.sh
 sudo install -o root -g wheel -m 644 com.local.llmster.plist /Library/LaunchDaemons/com.local.llmster.plist
 sudo install -o root -g wheel -m 644 llmster.newsyslog.conf /etc/newsyslog.d/llmster.conf
-# The log DIRECTORY must be owned by fabigato, not just the files: launchd
-# opens StandardOutPath as the job's user before exec, so a swept /var/log
-# otherwise means EX_CONFIG (78) with nothing logged. See the plist.
-sudo install -d -o fabigato -g staff -m 755 /var/log/llmster-server
+# Logs live under /usr/local/var/log, which fabigato owns, so the wrapper can
+# recreate its own directory after anything sweeps logs. The plist sets no
+# StandardOutPath at all, so a missing log can no longer stop the service.
+sudo install -d -o fabigato -g staff -m 755 /usr/local/var/log
 
 # 3. Start
 sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.llmster.plist
 ```
 
+## Where the logs are, and why not /var/log
+
+`/usr/local/var/log/llmster/wrapper.log` is this wrapper's own narration;
+`console.log` beside it is llmster's output, which is chatty at DEBUG. Rotation
+for both is in [llmster.newsyslog.conf](llmster.newsyslog.conf).
+
+**The plist sets no `StandardOutPath`, on purpose.** launchd opens that path as
+the job's user *before* it execs anything, so a missing file under a root-owned
+parent is an EX_CONFIG (78) spawn failure with nothing logged to explain it —
+`launchctl print` shows only `job state = spawn failed` and a climbing `runs`
+counter. That is how this daemon spent ~29 h down after the macOS 27.2.1 update
+on 2026-11-20 swept its logs out of `/var/log`, which is `root:wheel 0755`.
+
+So the wrapper does it instead: it `mkdir -p`s its own directory and redirects
+its stdout/stderr into `console.log`, which llmster inherits. The redirect is
+guarded, so if it ever fails the server still starts and only the logging is
+lost. `/usr/local` is outside what the macOS installer manages, and
+`/usr/local/var/log` is owned `fabigato:staff`, so the wrapper can always put
+the directory back itself.
+
 ## Operating it
 
 ```sh
 sudo launchctl print system/com.local.llmster | grep -E 'state|pid|last exit'
-tail -f /var/log/llmster-server/wrapper.log  # wrapper: start, server, load
-tail -f /var/log/llmster-server/launchd.log  # llmster's own console
+tail -f /usr/local/var/log/llmster/wrapper.log  # wrapper: start, server, load
+tail -f /usr/local/var/log/llmster/console.log  # llmster's own console
 
 lms ps                                       # what's loaded
 curl -s 127.0.0.1:1234/v1/models
@@ -101,7 +121,7 @@ the memory, pause the watchdog first:
 ```sh
 touch ~/.lmstudio/watchdog.pause && lms unload qwen3.8-27b
 rm ~/.lmstudio/watchdog.pause       # the watchdog reloads it within 30 s
-grep watchdog /var/log/llmster-server/wrapper.log   # what it has done
+grep watchdog /usr/local/var/log/llmster/wrapper.log   # what it has done
 ```
 
 The timings (check interval, idle purge, back-off) are variables at the top of

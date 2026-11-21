@@ -41,34 +41,30 @@
 	<key>ExitTimeOut</key>
 	<integer>60</integer>
 
-	<!-- llmster's console is chatty at DEBUG; the wrapper's own messages go to
-	     /var/log/llmster-server/wrapper.log. Both rotated by
-	     llmster.newsyslog.conf.
+	<!-- NO StandardOutPath / StandardErrorPath, deliberately.
 
-	     Both logs live in a DIRECTORY owned by fabigato rather than directly in
-	     /var/log, and that is load-bearing. launchd opens StandardOutPath as the
-	     job's user (fabigato, per UserName above) BEFORE it execs the program, so
-	     when the file is missing and the parent is not writable by that user the
-	     spawn fails with EX_CONFIG (78) before the wrapper ever runs. Nothing is
-	     logged anywhere, because the thing that failed is the opening of the log
-	     itself; `launchctl print` shows only `job state = spawn failed` against a
-	     climbing `runs` counter.
+	     launchd opens those paths as the job's user (fabigato, per UserName
+	     above) BEFORE it execs the program. When the file is missing and the
+	     parent is not writable by that user, the spawn fails with EX_CONFIG (78)
+	     before the wrapper ever runs -- and nothing is logged anywhere, because
+	     the thing that failed is the opening of the log itself. `launchctl print`
+	     shows only `job state = spawn failed` against a climbing `runs` counter.
 
-	     That is not hypothetical. Something swept /var/log around the macOS 27.2.1
-	     update on 2026-11-20 and deleted both of these files. /var/log is
-	     root:wheel 0755, so launchd could not recreate them as fabigato, and this
-	     daemon was down for ~29 h across ~3600 silent KeepAlive retries. The same
-	     sweep took Jellyfin and copyparty down; they were moved into owned
-	     directories first, in nas commit 7dc0ca0, and this is the same change.
-	     With the parent owned fabigato:staff, launchd recreates launchd.log on its
-	     own and the wrapper recreates wrapper.log.
+	     That is not hypothetical. Something swept /var/log around the macOS
+	     27.2.1 update on 2026-11-20 and deleted this daemon's two log files.
+	     /var/log is root:wheel 0755, so launchd could not recreate them as
+	     fabigato: 3596 silent retries, ~29 h with the API down. The same sweep
+	     took Jellyfin and copyparty with it.
 
-	     newsyslog does not save you here. Its `C` flag means "eligible for
-	     creation when `newsyslog` is invoked with -C", and Apple's
-	     com.apple.newsyslog job runs plain /usr/sbin/newsyslog with no -C. -->
-	<key>StandardOutPath</key>
-	<string>/var/log/llmster-server/launchd.log</string>
-	<key>StandardErrorPath</key>
-	<string>/var/log/llmster-server/launchd.log</string>
+	     So logging is the wrapper's job now. llmster-server.sh creates
+	     /usr/local/var/log/llmster itself and redirects its own stdout/stderr
+	     into console.log before starting llmster, which inherits them; the
+	     wrapper's own messages go to wrapper.log beside it. /usr/local is outside
+	     everything the macOS installer manages, and that parent is owned
+	     fabigato:staff, so the wrapper can always recreate what it needs.
+
+	     The point is not that logging never breaks. It is that broken logging now
+	     degrades logging instead of taking the service down: the wrapper guards
+	     the redirect and starts the server either way. -->
 </dict>
 </plist>
