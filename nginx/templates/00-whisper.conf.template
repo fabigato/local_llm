@@ -44,7 +44,8 @@ map $http_authorization $whisper_user {
 # Access log that records which person's token was used (see access_log in the
 # whisper locations). $whisper_user is empty for rejected requests.
 log_format whisper '$remote_addr user=$whisper_user [$time_local] '
-                   '"$request" $status ${body_bytes_sent}b';
+                   '"$request" $status ${body_bytes_sent}b '
+                   'rt=${request_time}s urt=${upstream_response_time}s in=${request_length}b';
 
 # Rate limit: 10 requests/min sustained, small burst allowed. Transcription is
 # expensive, so keep this tight and raise only if you hit legitimate 503s.

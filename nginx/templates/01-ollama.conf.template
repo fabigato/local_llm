@@ -31,7 +31,8 @@ map $http_authorization $ollama_user {
 
 # Per-request access log recording which person's token was used.
 log_format ollama '$remote_addr user=$ollama_user [$time_local] '
-                  '"$request" $status ${body_bytes_sent}b';
+                  '"$request" $status ${body_bytes_sent}b '
+                  'rt=${request_time}s urt=${upstream_response_time}s in=${request_length}b';
 
 # Rate limit. Inference is heavy, but a chat client fires several requests in a
 # row, so this is looser than whisper's. Tune to taste.
