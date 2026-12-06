@@ -4,7 +4,7 @@ LM Studio's headless daemon, **llmster**, serves an OpenAI-compatible API on
 `http://127.0.0.1:1234/v1`. LM Studio itself is not part of this repo. It's
 installed on the host under `~/.lmstudio` (`lms` CLI, llmster, models). What
 lives here makes it start **at boot with nobody logged in**, start the server,
-and load the default model. It's the same approach as
+and load the pinned models. It's the same approach as
 [comfyui/launchd](../../comfyui/launchd/README.md), and it also relies on
 FileVault being off.
 
@@ -17,17 +17,28 @@ foreground, so `KeepAlive` works, then runs `lms server start` and `lms load`
 against it each time. A failed load is logged but doesn't stop the server: JIT
 loading still serves any downloaded model on demand.
 
+Two models are pinned, each under its own API identifier:
+
+| Identifier | Model | Context | Used by |
+| --- | --- | --- | --- |
+| `qwen3.8-27b` | Qwen3.8-27B-Huihui-Abliterated-oQ6e-MTP-MLX | 262144 | openclaw, Hermes, Open WebUI, phone |
+| `cleanup` | Qwen3-4B-Instruct-2507-MLX-6bit | 8192 | Handy's dictation post-processing |
+
+JIT is no escape hatch for either of them: it resolves **model keys**, not
+these aliases.
+
 After that it runs a **watchdog** (since 2026-11-09), because the load at
 startup isn't enough on its own:
 
-- **It repairs the pinned load.** If only the model worker crashes, llmster
+- **It repairs the pinned loads.** If only the model worker crashes, llmster
   stays up and nothing reloads the model. Clients ask for the alias
   `qwen3.8-27b`, which JIT can't resolve, so they get "No models loaded". A
   request naming the full model key then JIT-loads it with LM Studio's
   defaults: 8192 context and a 1 h TTL. OpenClaw then fails with "tokens to
-  keep … greater than the context length". Every 30 s the watchdog reloads the
-  alias if it's missing, isn't at 262144 or has a TTL. It also unloads any
-  other copy of the same model. Other models are left alone.
+  keep … greater than the context length". Every 30 s the watchdog reloads
+  either alias if it's missing, is at the wrong context or has a TTL. For the
+  27B it also unloads any other copy of the same model (a stray JIT load would
+  hold another 22 GiB). Models that aren't one of the two are left alone.
 - **It purges idle KV cache.** LM Studio keeps each slot's last conversation
   in RAM after the reply ends. Measured: 24 GB idle, 27 GB a minute after a
   60k-token request. Four forgotten full-context chats could hold ~64 GiB.
@@ -44,8 +55,8 @@ startup isn't enough on its own:
 | [llmster-server.sh](llmster-server.sh) | `/usr/local/sbin/llmster-server.sh` |
 | [llmster.newsyslog.conf](llmster.newsyslog.conf) | `/etc/newsyslog.d/llmster.conf` |
 
-The model, port, context length and API identifier are variables at the top of
-the script.
+The models, port, context lengths and API identifiers are variables at the top
+of the script.
 
 ## Install
 
@@ -115,8 +126,8 @@ llmster version on its own.
 
 `lms` commands from your terminal (`ls`, `ps`, `get`, `load`, `unload`) talk to
 the daemon's llmster as normal. **But the watchdog undoes an `lms unload
-qwen3.8-27b` within 30 s.** To keep the model unloaded, e.g. to give ComfyUI
-the memory, pause the watchdog first:
+qwen3.8-27b` (or `cleanup`) within 30 s.** To keep a model unloaded, e.g. to
+give ComfyUI the memory, pause the watchdog first:
 
 ```sh
 touch ~/.lmstudio/watchdog.pause && lms unload qwen3.8-27b
@@ -126,6 +137,28 @@ grep watchdog /usr/local/var/log/llmster/wrapper.log   # what it has done
 
 The timings (check interval, idle purge, back-off) are variables at the top of
 the script.
+
+## Why `cleanup` is pinned here and not loaded by hand
+
+Added 2026-11-30, after the dictation stack's first reboot. Handy's
+post-process step asks this server for the identifier `cleanup`; the 4B had
+been loaded by hand when the stack was built, and llmster forgets its loaded
+models across restarts, so the reboot left the alias gone.
+
+**A missing identifier does not fail the request.** LM Studio answered from the
+only thing still loaded — the 27B — so every dictation went to a reasoning
+model, which spent its whole budget inside `<think>` and never reached an
+answer. Handy gave up after its 60 s timeout and pasted the raw transcript, a
+minute late, with nothing in its UI to say why. In the log:
+
+```
+Starting LLM post-processing with provider 'custom' (model: cleanup)
+Post-processing timed out after 60s; pasting the original transcription
+```
+
+That is the signature to look for: STT is unaffected (Parakeet still reports
+~0.13 s for 19 s of audio right above it), only the cleanup call hangs. Check
+`lms ps` for the alias before suspecting Handy, the mic or the network.
 
 ## Reasoning effort and the chat template patch
 

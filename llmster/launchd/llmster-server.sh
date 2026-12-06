@@ -1,7 +1,7 @@
 #!/bin/zsh
 #
 # llmster-server.sh — run LM Studio's headless daemon (llmster) at boot, start
-# its OpenAI-compatible server and load the default model into it.
+# its OpenAI-compatible server and load the pinned models into it.
 #
 # Supervisor wrapper, same shape as nas/scripts/nas-jellyfin/jellyfin-server.sh:
 # it starts llmster as a child, configures it through `lms`, then waits on it
@@ -73,6 +73,21 @@
 # (see Decision 5). Instead, after PURGE_IDLE with no request, and only if the
 # worker holds more than PURGE_SLACK over the weights, the watchdog unloads and
 # immediately reloads: ~25 s of downtime when nobody is using it, weights stay.
+#
+# ---------------------------------------------------------------------------
+# Decision 7: the dictation cleanup model is pinned here too.
+#
+# Handy's post-process step asks this server for the identifier "cleanup" (a
+# 4B instruct model, ~0.6 s for a paragraph). Until 2026-11-30 that model was
+# loaded by hand, so the first reboot after the dictation stack was built lost
+# it -- and a missing identifier does NOT fail the request: LM Studio answered
+# from the only thing still loaded, the 27B. Every dictation then went to a
+# reasoning model, which spent its whole budget on <think> and blew past
+# Handy's 60 s timeout, so Handy pasted the raw transcript a minute late.
+#
+# Decision 3's "JIT loading means a request naming any downloaded model loads
+# it on demand" is the escape hatch for *model keys*, not for aliases. Both
+# aliases this machine serves are therefore pinned and watched here.
 
 set -u
 
@@ -98,6 +113,12 @@ MODEL_IDENTIFIER="qwen3.8-27b"
 # attention), ~64 KiB/token, allocated as it fills: a full window is ~16 GiB
 # per conversation. Not freed when a reply ends: see Decision 6.
 CONTEXT_LENGTH=262144
+
+# The dictation cleanup model, see Decision 7. 8k is plenty: the prompt is one
+# transcript plus the cleanup instructions, and Handy sends no history.
+CLEANUP_KEY="qwen3-4b-instruct-2507-mlx"
+CLEANUP_IDENTIFIER="cleanup"
+CLEANUP_CONTEXT_LENGTH=8192
 
 # Watchdog, see Decisions 5 and 6.
 WATCH_EVERY=30                     # seconds between checks
@@ -153,6 +174,12 @@ load_model() {
 		--context-length $CONTEXT_LENGTH -y | while read -r l; do log "load: $l"; done
 }
 
+load_cleanup() {
+	lms load "$CLEANUP_KEY" --identifier "$CLEANUP_IDENTIFIER" \
+		--context-length $CLEANUP_CONTEXT_LENGTH -y | while read -r l; do log "load(cleanup): $l"; done
+}
+
+# model_state <model-key> <identifier> <context-length>
 # One line: <state> <lastUsedTime ms> <sizeBytes> [stray identifiers...]
 # state: ok | missing | wrong (context or TTL differs from the pinned load)
 model_state() {
@@ -169,7 +196,7 @@ elif mine[0].get("status") != "idle" or mine[0].get("queued"): st = "busy"
 else: st = "ok"
 m = mine[0] if mine else {}
 print(st, m.get("lastUsedTime") or 0, m.get("sizeBytes") or 0, *stray)
-' "$MODEL_KEY" "$MODEL_IDENTIFIER" $CONTEXT_LENGTH
+' "$1" "$2" "$3"
 }
 
 # Largest phys_footprint among model workers, in bytes.
@@ -184,11 +211,28 @@ worker_bytes() {
 
 watchdog() {
 	# next_*: back-offs, so an action that silently fails isn't retried every tick.
-	local st used size stray next_try=0 next_stray=0 next_purge=0 now
+	local st used size stray cst crest next_try=0 next_stray=0 next_purge=0 next_cleanup=0 now
 	while sleep $WATCH_EVERY; do
 		[[ -e $PAUSE_FILE ]] && continue
-		read -r st used size stray <<<"$(model_state)"
+		read -r st used size stray <<<"$(model_state "$MODEL_KEY" "$MODEL_IDENTIFIER" $CONTEXT_LENGTH)"
 		now=$(date +%s)
+
+		# The cleanup alias (Decision 7). Checked before the big model's case
+		# below, which uses `continue`. It is left out of the KV purge: 8k of
+		# context over 3 GiB of weights has nothing worth reclaiming.
+		if (( now >= next_cleanup )); then
+			# Two names on purpose: `read` with a single variable swallows the
+			# whole line, state and counters together, and then no [[ ]] below
+			# ever matches.
+			read -r cst crest <<<"$(model_state "$CLEANUP_KEY" "$CLEANUP_IDENTIFIER" $CLEANUP_CONTEXT_LENGTH)"
+			if [[ $cst == missing || $cst == wrong ]]; then
+				log "watchdog: '$CLEANUP_IDENTIFIER' is $cst, reloading"
+				[[ $cst == wrong ]] && lms unload "$CLEANUP_IDENTIFIER" | while read -r l; do log "unload: $l"; done
+				load_cleanup
+				[[ $(model_state "$CLEANUP_KEY" "$CLEANUP_IDENTIFIER" $CLEANUP_CONTEXT_LENGTH) == ok* ]] ||
+					{ log "watchdog: cleanup reload failed, retry in ${RETRY_AFTER}s"; next_cleanup=$((now + RETRY_AFTER)); }
+			fi
+		fi
 
 		if [[ -n $stray ]] && (( now >= next_stray )); then
 			for s in ${=stray}; do
@@ -204,7 +248,7 @@ watchdog() {
 			log "watchdog: '$MODEL_IDENTIFIER' is $st, reloading"
 			[[ $st == wrong ]] && lms unload "$MODEL_IDENTIFIER" | while read -r l; do log "unload: $l"; done
 			load_model
-			[[ $(model_state) == ok* ]] || { log "watchdog: reload failed, retry in ${RETRY_AFTER}s"; next_try=$((now + RETRY_AFTER)); }
+			[[ $(model_state "$MODEL_KEY" "$MODEL_IDENTIFIER" $CONTEXT_LENGTH) == ok* ]] || { log "watchdog: reload failed, retry in ${RETRY_AFTER}s"; next_try=$((now + RETRY_AFTER)); }
 			;;
 		ok)
 			(( now >= next_purge && used > 0 && now - used / 1000 >= PURGE_IDLE )) || continue
@@ -220,6 +264,7 @@ watchdog() {
 }
 
 load_model
+load_cleanup
 
 watchdog &
 WATCHDOG_PID=$!
