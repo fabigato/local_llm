@@ -1,0 +1,16 @@
+[
+ {"in": "so i finally upgraded to version four point zero point one yesterday and it broke everything", "want": "4.0.1"},
+ {"in": "we're running python three point twelve and node twenty two on that box", "want": "3.12"},
+ {"in": "it took like three point five hours to finish", "want": "3.5"},
+ {"in": "that's a fair point but i still think we should wait", "want": "fair point"},
+ {"in": "pin it to tailwind four point one point thirteen please", "want": "4.1.13"},
+ {"in": "actualicé a la versión dos punto cero y se rompió todo", "want": "2.0"},
+ {"in": "ik heb versie drie punt twee geinstalleerd en het werkt niet", "want": "3.2"},
+ {"in": "eh send it to Mark, no, to Sarah, before five pm", "want": "5pm"},
+ {"in": "the macos twenty six point two update ate my logs", "want": "26.2"},
+ {"in": "um bump the chart from version two point three point nine point one to two point four", "want": "2.3.9.1"},
+ {"in": "i see your point but node twenty two is fine", "want": "your point"},
+ {"in": "disk is at ninety eight point seven percent full", "want": "98.7%"},
+ {"in": "from a security point of view that's eh twelve point five out of twenty", "want": "point of view"},
+ {"in": "hij zit op versie een punt nul punt drie en dat is het punt", "want": "1.0.3"}
+]

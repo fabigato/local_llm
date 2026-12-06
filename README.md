@@ -638,3 +638,10 @@ In practice it collides for *host-originated* connections. A connection from the
 Still verify real remote reachability **from another tainet device** (e.g. a phone with Wi-Fi off): open `https://<node>.<tailnet>.ts.net:8443/` and confirm ComfyUI loads with a valid padlock.
 
 Where the workflow JSON goes: for openclaw, copy it into the openclaw workflows folder (`.openclaw/workflows/`); for open-webui, upload it via the UI.
+
+# Dictation (Handy)
+[Handy](https://github.com/cjpais/Handy) is the dictation app on this Mac, and another host-side client of LM Studio rather than a compose service. A hotkey records, Parakeet TDT 0.6B v3 transcribes locally, and `option+shift+space` additionally sends the transcript through the `cleanup` identifier on `127.0.0.1:1234` (Qwen3-4B, 8k context) to be tidied up — about a second end to end.
+
+Handy keeps its custom post-process prompt nowhere but its own settings store, and **rewrites that file whenever it exits**, so the prompt lives here instead, with a script that installs it safely and a harness that tests it the way Handy actually calls the model (no `temperature`). The prompt's rules about real people are split into a git-ignored local file, since this repo is public. See [handy/README.md](handy/README.md).
+
+The `cleanup` identifier must stay pinned in [llmster/launchd](llmster/launchd/README.md): a missing LM Studio identifier doesn't fail the request, it gets answered by whatever else is loaded — which once meant every dictation was cleaned up by the 27B reasoning model and timed out.

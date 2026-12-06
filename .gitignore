@@ -24,3 +24,7 @@ nginx/certbot/infomaniak.ini
 # so ignore them everywhere as a guard against ever committing a private key.
 *.crt
 *.key
+# Handy's cleanup prompt: the rules naming real people and the speaker's own
+# register stay local, since this repo is public. See handy/README.md.
+handy/cleanup-prompt.local.txt
+handy/test-cases.local.json
