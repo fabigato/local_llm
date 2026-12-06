@@ -5,6 +5,7 @@
 .openclaw/*
 !.openclaw/openclaw.json
 !.openclaw/workflows/
+!.openclaw/extensions/
 
 # nginx: certbot state contains TLS private keys. Never commit it. Rendered conf
 # output lives only inside the container.

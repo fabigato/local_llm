@@ -65,6 +65,9 @@
   },
   "tools": {
     "profile": "coding",
+    "alsoAllow": [
+      "image_combine"
+    ],
     "web": {
       "search": {
         "provider": "brave"
@@ -95,7 +98,8 @@
       "brave",
       "comfy",
       "hindsight-openclaw",
-      "openai"
+      "openai",
+      "image-combine"
     ],
     "slots": {
       "memory": "hindsight-openclaw"
@@ -143,7 +147,21 @@
       },
       "brave": {
         "enabled": true
+      },
+      "image-combine": {
+        "enabled": true,
+        "config": {
+          "baseUrl": "${OPENCLAW_COMFY_BASE_URL}",
+          "workflowPath": "/home/node/.openclaw/workflows/qwen_edit_combine_api.json",
+          "timeoutMs": 1500000,
+          "pollIntervalMs": 3000
+        }
       }
+    },
+    "load": {
+      "paths": [
+        "/home/node/.openclaw/extensions/image-combine"
+      ]
     }
   },
   "channels": {
@@ -164,6 +182,7 @@
         "baseUrl": "http://host.docker.internal:1234/v1",
         "apiKey": "lmstudio-local",
         "api": "openai-completions",
+        "timeoutSeconds": 1200,
         "params": {
           "preload": false
         },
@@ -314,7 +333,7 @@
   },
   "meta": {
     "lastTouchedVersion": "2026.5.28",
-    "lastTouchedAt": "2026-10-12T23:12:57.235Z"
+    "lastTouchedAt": "2026-11-30T22:26:45.153Z"
   },
   "commands": {
     "ownerAllowFrom": [

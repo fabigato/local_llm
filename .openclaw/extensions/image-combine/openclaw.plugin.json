@@ -1,0 +1,22 @@
+{
+  "id": "image-combine",
+  "name": "Image Combine",
+  "description": "Combine two images plus a prompt into one image with the local ComfyUI Qwen edit workflow.",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": ["image_combine"]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["baseUrl", "workflowPath"],
+    "properties": {
+      "baseUrl": { "type": "string" },
+      "workflowPath": { "type": "string" },
+      "timeoutMs": { "type": "number" },
+      "pollIntervalMs": { "type": "number" }
+    }
+  }
+}

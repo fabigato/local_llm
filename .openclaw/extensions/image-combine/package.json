@@ -1,0 +1,10 @@
+{
+  "name": "image-combine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Owner-only OpenClaw tool that combines two images with ComfyUI.",
+  "type": "module",
+  "openclaw": {
+    "extensions": ["./index.js"]
+  }
+}
