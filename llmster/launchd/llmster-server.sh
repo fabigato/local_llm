@@ -35,22 +35,56 @@
 # and the wrapper carries on waiting on llmster.
 #
 # ---------------------------------------------------------------------------
-# Decision 4: the model, and why MTP is off.
+# Decision 4: the model, and why MTP is on.
 #
-# Huihui-abliterated Qwen3.8-27B in KostkaIT's oQ6e MLX quant (6-bit, sensitive
-# tensors at 8-bit, 22 GiB resident). It needs MLX engine >= 1.13.1: on 1.11.0
-# (mlx_lm 0.31.3) it loads fine and then emits pure garbage. If output turns to
-# gibberish after a reinstall, check `lms runtime ls` before blaming the model.
+# SC117's abliterated Qwen4-35B-A3B, Unsloth-dynamic UD-Q6_K_XL GGUF tier
+# (Q8_0 dense writers, Q6_K routed experts; 49.5 GiB resident with the vision
+# projector). 35B total / ~3B active MoE, plus a 20.5B per-layer n-gram PLE
+# table that ships as shard 2 and is untouched by the abliteration. Replaced
+# Huihui-abliterated Qwen3.8-27B (KostkaIT oQ6e MLX, 22 GiB) on 2026-12-12.
+# The 27B is still on disk; see the rollback note at the end of this block.
 #
-# It keeps the native MTP head, but --speculative-draft-mtp measured no gain
-# (20.6 vs 20.7 tok/s, 2026-10-11, M4 Max), so it isn't enabled.
+# GGUF, not MLX, on purpose, and this is the whole reason the switch happened.
+# Measured 2026-12-12 on this machine, same streaming harness, 262144 context,
+# --parallel 4, decode measured after first token:
+#
+#   Qwen3.8-27B   MLX oQ6e        decode 18.3 tok/s   prefill  168 tok/s
+#   Qwen4-35B     MLX 6-bit       decode 10.6 tok/s
+#   Qwen4-35B     GGUF Q6_K_XL    decode 47.0 tok/s             (MTP off)
+#   Qwen4-35B     GGUF Q6_K_XL    decode 72.0 tok/s   prefill  987 tok/s
+#
+# The same model, same bit width, is 6.8x faster on llama.cpp than on MLX.
+# LM Studio's mlx_vlm qwen4_moe path is the cause, not the model or the quant:
+# every fast community figure for this model is llama.cpp or oMLX, and nobody
+# ever published an LM Studio MLX number for it. Do not "upgrade" this back to
+# an MLX build without re-measuring.
+#
+# MTP is enabled below because here it is worth 1.53x, unlike on the 27B where
+# it measured nothing (20.6 vs 20.7 tok/s, 2026-10-11). It works only on this
+# path: MLX 1.16.0 has no qwen4_moe entry in mlx_vlm's MTP_SPLITTERS, so
+# --speculative-draft-mtp is a silent no-op there. The model card warns the
+# drafter needs upstream llama.cpp >= b13077 while 2.86.1 reports itself as
+# b12973 -- but the engine log does print "creating MTP draft context" on this
+# build, so LM Studio's 2.86.1 carries the fix. If a runtime update ever makes
+# that line stop appearing, decode falls to 47 tok/s: grep the server log in
+# ~/.lmstudio/server-logs before blaming anything else.
+#
+# Vision needs mmproj-BF16.gguf sitting next to the two shards; without it
+# `lms ls --json` reports vision=false and image requests fail. Tool calling
+# works even though that same listing says trainedForToolUse=false -- the flag
+# is simply absent from the GGUF metadata, verified with a live tool call.
+#
+# Rollback: set MODEL_KEY back to qwen3.8-27b-huihui-abliterated-oq6e-mtp-mlx,
+# MODEL_IDENTIFIER to qwen3.8-27b, drop --speculative-draft-mtp from
+# load_model, and undo the alias rename in ~/.hermes/config.yaml,
+# ~/repos/local_llm/docker-compose.yml and .openclaw/openclaw.json.
 #
 # ---------------------------------------------------------------------------
 # Decision 5: a watchdog keeps the pinned load right, not just at startup.
 #
 # On 2026-11-09 only the model worker crashed (`Prediction failed: Error:
 # Channel Error`); llmster stayed up, so nothing re-ran the load below. Clients
-# ask for the alias "qwen3.8-27b", which JIT can't resolve, so they got "No
+# ask for the pinned alias, which JIT can't resolve, so they got "No
 # models loaded" for 2.5 h. Then a request naming the full model key JIT-loaded
 # it with LM Studio's defaults (8192 context, 1 h TTL), and OpenClaw failed
 # with "tokens to keep ... greater than the context length".
@@ -107,11 +141,15 @@ CONSOLE="$LOGDIR/console.log"  # llmster's console, chatty at DEBUG
 
 PORT=1234
 BIND=127.0.0.1
-MODEL_KEY="qwen3.8-27b-huihui-abliterated-oq6e-mtp-mlx"
-MODEL_IDENTIFIER="qwen3.8-27b"
-# The model's max. Only 16 of 64 layers keep a KV cache (the rest are linear
-# attention), ~64 KiB/token, allocated as it fills: a full window is ~16 GiB
-# per conversation. Not freed when a reply ends: see Decision 6.
+MODEL_KEY="qwen4-35b-a3b-abliterated-ud"
+MODEL_IDENTIFIER="qwen4-35b"
+# 262144 of this model's 1048576 maximum, kept at what the 27B served so the
+# switch changes nothing for clients. Only 10 of 40 layers keep a KV cache (the
+# rest are linear attention), 2 KV heads at head_dim 256, ~20 KiB/token: a full
+# window is ~5 GiB per conversation against the 27B's ~16 GiB. Still allocated
+# as it fills and still not freed when a reply ends: see Decision 6. The whole
+# 1048576 window would cost ~20 GiB of KV and fit in RAM, but would leave
+# nothing for ComfyUI. `lms load --estimate-only` says 58.7 GiB for this load.
 CONTEXT_LENGTH=262144
 
 # The dictation cleanup model, see Decision 7. 8k is plenty: the prompt is one
@@ -171,7 +209,8 @@ lms server start --port $PORT --bind $BIND | while read -r l; do log "server: $l
 
 load_model() {
 	lms load "$MODEL_KEY" --identifier "$MODEL_IDENTIFIER" \
-		--context-length $CONTEXT_LENGTH -y | while read -r l; do log "load: $l"; done
+		--context-length $CONTEXT_LENGTH --speculative-draft-mtp -y \
+		| while read -r l; do log "load: $l"; done
 }
 
 load_cleanup() {

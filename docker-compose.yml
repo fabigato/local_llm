@@ -205,11 +205,12 @@ services:
       # Shares the single LM Studio instance the agents use (no second model to
       # evict anything). That instance has 4 parallel slots; cap Hindsight at 2
       # so background retain/consolidation never queues in front of a chat turn.
-      # Consolidation prompts reach ~60k tokens on a dense 27B, so the 120s
-      # default timeout is too short.
+      # Consolidation prompts reach ~60k tokens. Prefill is ~987 tok/s on the
+      # Qwen4 MoE (was ~168 on the dense 27B), but the 120s default timeout is
+      # still too short for a 60k prompt plus a long consolidation reply.
       HINDSIGHT_API_LLM_PROVIDER: lmstudio
       HINDSIGHT_API_LLM_BASE_URL: http://host.docker.internal:1234/v1
-      HINDSIGHT_API_LLM_MODEL: qwen3.8-27b
+      HINDSIGHT_API_LLM_MODEL: qwen4-35b
       HINDSIGHT_API_LLM_MAX_CONCURRENT: 2
       HINDSIGHT_API_LLM_TIMEOUT: 900
       # Output caps, thinking included, same 32k as the agents. Defaults are

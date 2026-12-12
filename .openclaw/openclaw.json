@@ -3,10 +3,10 @@
     "defaults": {
       "workspace": "/home/node/.openclaw/workspace",
       "model": {
-        "primary": "lmstudio/qwen3.8-27b"
+        "primary": "lmstudio/qwen4-35b"
       },
       "models": {
-        "lmstudio/qwen3.8-27b": {},
+        "lmstudio/qwen4-35b": {},
         "imageGenerationModel": {}
       },
       "imageGenerationModel": {
@@ -188,8 +188,8 @@
         },
         "models": [
           {
-            "id": "qwen3.8-27b",
-            "name": "Qwen3.8 27B Huihui abliterated (LM Studio)",
+            "id": "qwen4-35b",
+            "name": "Qwen4 35B-A3B SC117 abliterated UD-Q6_K_XL (LM Studio)",
             "reasoning": true,
             "input": [
               "text",
@@ -201,7 +201,7 @@
               "cacheRead": 0,
               "cacheWrite": 0
             },
-            "contextWindow": 65536,
+            "contextWindow": 262144,
             "maxTokens": 32768,
             "compat": {
               "supportsTools": true,
