@@ -50,8 +50,23 @@
 #
 #   Qwen3.8-27B   MLX oQ6e        decode 18.3 tok/s   prefill  168 tok/s
 #   Qwen4-35B     MLX 6-bit       decode 10.6 tok/s
-#   Qwen4-35B     GGUF Q6_K_XL    decode 47.0 tok/s             (MTP off)
-#   Qwen4-35B     GGUF Q6_K_XL    decode 72.0 tok/s   prefill  987 tok/s
+#   Qwen4-35B     GGUF Q6_K_XL    decode 47-73 tok/s  prefill  987 tok/s
+#
+# That decode range is not noise, it is the MTP drafter's hit rate varying
+# with how predictable the output is. Controlled A/B, both arms freshly
+# loaded at 262144 and measured only while the server was idle:
+#
+#                        MTP off   MTP on    gain
+#   counting 1..60       49.7      72.7      1.46x
+#   free prose           46.9      47.3      1.01x
+#   code                 47.7      58.6      1.23x
+#
+# So the base rate is ~47-50 tok/s whatever the content, and MTP adds between
+# nothing and half again on top. Quote 47 tok/s for prose and ~59 for code,
+# not the counting figure: "count to 60 in words" is the most predictable
+# text there is and flatters a speculative drafter more than any real work.
+# The engine logs per-request `draft acceptance` -- 0.83 on counting against
+# 0.31-0.56 on prose and code -- which is the same story from the inside.
 #
 # The same model, same bit width, is 6.8x faster on llama.cpp than on MLX.
 # LM Studio's mlx_vlm qwen4_moe path is the cause, not the model or the quant:
@@ -59,15 +74,22 @@
 # ever published an LM Studio MLX number for it. Do not "upgrade" this back to
 # an MLX build without re-measuring.
 #
-# MTP is enabled below because here it is worth 1.53x, unlike on the 27B where
-# it measured nothing (20.6 vs 20.7 tok/s, 2026-10-11). It works only on this
+# MTP is enabled below because it never costs anything and sometimes pays
+# well (table above), unlike on the 27B where it measured nothing (20.6 vs
+# 20.7 tok/s, 2026-10-11). It works only on this
 # path: MLX 1.16.0 has no qwen4_moe entry in mlx_vlm's MTP_SPLITTERS, so
 # --speculative-draft-mtp is a silent no-op there. The model card warns the
 # drafter needs upstream llama.cpp >= b13077 while 2.86.1 reports itself as
 # b12973 -- but the engine log does print "creating MTP draft context" on this
 # build, so LM Studio's 2.86.1 carries the fix. If a runtime update ever makes
-# that line stop appearing, decode falls to 47 tok/s: grep the server log in
-# ~/.lmstudio/server-logs before blaming anything else.
+# that line stop appearing, decode falls to the ~47-50 base rate: grep the
+# server log in ~/.lmstudio/server-logs before blaming anything else.
+#
+# Benchmark this model on a quiet server or not at all. Recreating the
+# hindsight container makes it flush its queued memory work at once over the
+# same 4 slots; a run taken during that backlog gave 46.0/14.0/32.6 tok/s on
+# the three prompts above, with TTFT up from 0.11 s to 9.11 s. Check `lms ps`
+# for `generating` and `docker logs hindsight` for `my_active:` first.
 #
 # Vision needs mmproj-BF16.gguf sitting next to the two shards; without it
 # `lms ls --json` reports vision=false and image requests fail. Tool calling
