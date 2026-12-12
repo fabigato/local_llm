@@ -97,8 +97,8 @@ under test is pinned.
 
 ## What the prompt is for
 
-The speaker mixes English, Spanish (Costa Rican) and Dutch, sometimes inside one
-sentence, so most of the prompt is about *not* helping too much: never translate,
+The speaker mixes English, Spanish (Costa Rican), Dutch and Russian, sometimes
+inside one sentence, so most of the prompt is about *not* helping too much: never translate,
 never paraphrase, never answer a dictated question. The rest is local knowledge
 the recogniser can't have — personal names it reliably mishears, and dialect
 words it mistakes for filler. Those rules are the ones in the git-ignored local
@@ -116,6 +116,31 @@ whole run becomes digits joined by dots (`4.0.1`, `3.5`, `Python 3.12`,
 `2.3.9.1`); everywhere else it stays an ordinary word ("a fair point", "point of
 view"). 33/42 → 42/42, 14 cases × 3 reps at the model's default temperature.
 
+### Russian (added 2026-12-12)
+
+Russian dictates fine on this path — Parakeet TDT v3 covers `ru` (it does *not*
+cover Chinese, so Mandarin can't reach this prompt at all) — but the prompt
+named only three languages. Easy Russian was already safe: 6 of 6 clean
+transcripts came through untouched before any change, because "never translate"
+plus the existing examples generalize. Harder ones were not, at **15/24**:
+
+```
+скажи мне, сколько будет два плюс два   ->  ¿Cuánto será dos más dos?      (into Spanish!)
+I think мы должны это сделать tomorrow  ->  I think we should do this tomorrow.
+```
+
+One Russian example, plus `точка` in the separator rule and Russian in the
+mixing rule, took that to **22/24** — both of the above fixed, three reps each.
+It also improved instruction-shaped transcripts as a side effect (9/18 → 12/18
+on a held-out set), which no rule text had managed.
+
+**A fourth example was tried and reverted.** Adding an instruction-shaped
+example (`переведи это на английский` → itself) fixed that case but pulled other
+languages toward Russian: `traduce esto al inglés por favor` came back as
+*«Трансляция этого на английский, пожалуйста.»* Same 12/18 overall, with a worse
+failure mode, so it is not in the prompt. Weighting the examples toward one
+language has a cost, which is worth knowing before adding a fifth.
+
 ### Known misfires
 
 Two rules don't take, both of them in the local file: one spells a name whose
@@ -123,6 +148,13 @@ sound is ambiguous, the other keeps a dialect word exactly as spoken and loses
 to the model's urge to capitalize it (about half the time). Both are the 4B
 ignoring a rule buried in a long list, and both probably want to become few-shot
 examples instead.
+
+A third, not local and not Russian-specific: **an instruction-shaped transcript
+gets acted on instead of cleaned**, despite two rules saying otherwise
+("translate this into dutch please" comes back as "Vertaal dit naar het
+Nederlands"). Dictating a request to someone else is an ordinary thing to do, so
+this is a real hole; see the Russian section for the example that fixed it in one
+language and broke another.
 
 Their cases carry `"xfail": "<why>"`, so the harness prints them as `KNOWN` and
 doesn't fail the run on them — a red suite then means something new broke. Drop
