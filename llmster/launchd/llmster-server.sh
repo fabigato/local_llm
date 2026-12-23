@@ -35,18 +35,66 @@
 # and the wrapper carries on waiting on llmster.
 #
 # ---------------------------------------------------------------------------
-# Decision 4: the model, and why MTP is on.
+# Decision 4: the model, and why MTP is off.
 #
-# SC117's abliterated Qwen4-35B-A3B, Unsloth-dynamic UD-Q6_K_XL GGUF tier
-# (Q8_0 dense writers, Q6_K routed experts; 49.5 GiB resident with the vision
-# projector). 35B total / ~3B active MoE, plus a 20.5B per-layer n-gram PLE
-# table that ships as shard 2 and is untouched by the abliteration. Replaced
-# Huihui-abliterated Qwen3.8-27B (KostkaIT oQ6e MLX, 22 GiB) on 2026-12-12.
-# The 27B is still on disk; see the rollback note at the end of this block.
+# grokked-it's abliterated Mistral 5 Nano (base mistralai/NemoChonk-Nano-95B-
+# A7B-Preview), GGUF tier MXFP4-Q8_0: routed experts MXFP4 exactly as Mistral
+# released them, every other tensor Q8_0 and abliterated. 51.3 GiB on disk,
+# 54.5 GiB resident. 95.2B total / 6.7B active MoE, 72 sublayers, 512 routed
+# experts (top-10) plus one shared, a GDP linear-attention hybrid, 1048576
+# maximum context, text and image in. Replaced SC117's abliterated
+# Qwen4-35B-A3B (UD-Q6_K_XL GGUF, 49.5 GiB) on 2026-12-23. Both predecessors
+# are still on disk; see the rollback note at the end of this block.
 #
-# GGUF, not MLX, on purpose, and this is the whole reason the switch happened.
-# Measured 2026-12-12 on this machine, same streaming harness, 262144 context,
-# --parallel 4, decode measured after first token:
+# Why switch to a slower model: Artificial Analysis Intelligence Index 35.6
+# against Qwen4-35B-A3B's 24.7 (Mistral's own card, AA-run, max reasoning
+# effort; AA's published listing says 33 for Nano). Measured here, same
+# streaming harness, --parallel 4, decode timed after the first token, server
+# idle:
+#
+#   Qwen4-35B      GGUF Q6_K_XL    decode 47-73 tok/s  (MTP on, see below)
+#   Mistral 5 Nano GGUF MXFP4-Q8_0 decode 38.1 tok/s   TTFT 0.28-1.76 s
+#
+# Nano's 38.1 is flat across prose, code and reasoning_effort high -- three
+# runs each inside 0.2 tok/s -- so there is no content-dependent range to
+# quote, unlike Qwen4. That is ~19% slower than Qwen4's prose rate, knowingly
+# traded for the intelligence gap above.
+#
+# MTP is NOT enabled for this model, which is the opposite of the Qwen4
+# finding below. Measured 2026-12-23, both arms freshly loaded at 131072:
+#
+#                        MTP off   MTP on
+#   free prose           38.1      31.6
+#   code                 38.1      34.4
+#   reasoning_effort high 37.9     31.0
+#
+# A 10-19% penalty on every prompt. It is NOT a silent no-op the way MLX was:
+# the engine log does print "creating MTP draft context" naming the Nano file,
+# so the drafter genuinely runs -- it just never pays for itself at 6.7B
+# active. Do not copy --speculative-draft-mtp across from a Qwen4 load.
+#
+# Requires the llama.cpp runtime >= 2.89.0 (llama.cpp b13489). 2.86.1 (b12973)
+# cannot load the arch at all: nemochonk support is PR #35028, merged
+# 2026-12-17, after that build. To check a runtime without downloading a
+# model, grep its binary: `strings libllama.dylib | grep nemochonk` hits on
+# 2.89.0 and is empty on 2.86.1.
+#
+# Vision needs mmproj-Mistral-5-Nano-95B-A7B-F16.gguf (3.3 GB) beside the
+# model file, exactly as the Qwen4 pin needed its own mmproj; without it
+# `lms ls --json` reports vision=false and image requests fail. Verified live
+# through the API on 2026-12-23 with a generated test image: three shapes with
+# the right colours and positions, both text strings read back verbatim. The
+# abliteration leaves the 512 routed experts untouched -- they write into the
+# 768-dim latent space, upstream of the edited up projection -- which is why
+# the experts stay MXFP4 as released and why the vision path survives it.
+#
+# Not fully uncensored, by the publisher's own measurement: explicit refusals
+# 39/40 -> 0, but 10 of 40 still return a sanitized substitute. Perplexity
+# 4.948 -> 5.032 against its own unmodified base.
+#
+# --- the predecessor, kept because the GGUF-vs-MLX lesson still applies -----
+#
+# GGUF, not MLX, on purpose. Measured 2026-12-12, 262144 context:
 #
 #   Qwen3.8-27B   MLX oQ6e        decode 18.3 tok/s   prefill  168 tok/s
 #   Qwen4-35B     MLX 6-bit       decode 10.6 tok/s
@@ -71,35 +119,22 @@
 # The same model, same bit width, is 6.8x faster on llama.cpp than on MLX.
 # LM Studio's mlx_vlm qwen4_moe path is the cause, not the model or the quant:
 # every fast community figure for this model is llama.cpp or oMLX, and nobody
-# ever published an LM Studio MLX number for it. Do not "upgrade" this back to
-# an MLX build without re-measuring.
+# ever published an LM Studio MLX number for it. Do not "upgrade" either pin
+# back to an MLX build without re-measuring.
 #
-# MTP is enabled below because it never costs anything and sometimes pays
-# well (table above), unlike on the 27B where it measured nothing (20.6 vs
-# 20.7 tok/s, 2026-10-11). It works only on this
-# path: MLX 1.16.0 has no qwen4_moe entry in mlx_vlm's MTP_SPLITTERS, so
-# --speculative-draft-mtp is a silent no-op there. The model card warns the
-# drafter needs upstream llama.cpp >= b13077 while 2.86.1 reports itself as
-# b12973 -- but the engine log does print "creating MTP draft context" on this
-# build, so LM Studio's 2.86.1 carries the fix. If a runtime update ever makes
-# that line stop appearing, decode falls to the ~47-50 base rate: grep the
-# server log in ~/.lmstudio/server-logs before blaming anything else.
+# Benchmark on a quiet server or not at all. Recreating the hindsight
+# container makes it flush its queued memory work at once over the same 4
+# slots; a run taken during that backlog gave 46.0/14.0/32.6 tok/s on the
+# three Qwen4 prompts above, with TTFT up from 0.11 s to 9.11 s. Check
+# `lms ps` for `generating` and `docker logs hindsight` for `my_active:`
+# first. The Nano figures above were taken with hindsight live but idle.
 #
-# Benchmark this model on a quiet server or not at all. Recreating the
-# hindsight container makes it flush its queued memory work at once over the
-# same 4 slots; a run taken during that backlog gave 46.0/14.0/32.6 tok/s on
-# the three prompts above, with TTFT up from 0.11 s to 9.11 s. Check `lms ps`
-# for `generating` and `docker logs hindsight` for `my_active:` first.
-#
-# Vision needs mmproj-BF16.gguf sitting next to the two shards; without it
-# `lms ls --json` reports vision=false and image requests fail. Tool calling
-# works even though that same listing says trainedForToolUse=false -- the flag
-# is simply absent from the GGUF metadata, verified with a live tool call.
-#
-# Rollback: set MODEL_KEY back to qwen3.8-27b-huihui-abliterated-oq6e-mtp-mlx,
-# MODEL_IDENTIFIER to qwen3.8-27b, drop --speculative-draft-mtp from
-# load_model, and undo the alias rename in ~/.hermes/config.yaml,
-# ~/repos/local_llm/docker-compose.yml and .openclaw/openclaw.json.
+# Rollback to Qwen4-35B-A3B: set MODEL_KEY back to
+# qwen4-35b-a3b-abliterated-ud, MODEL_IDENTIFIER to qwen4-35b, put
+# --speculative-draft-mtp back in load_model, and undo the alias rename in
+# ~/.hermes/config.yaml, ~/repos/local_llm/docker-compose.yml and
+# .openclaw/openclaw.json. Further back, the 27B is
+# qwen3.8-27b-huihui-abliterated-oq6e-mtp-mlx / qwen3.8-27b, no MTP.
 #
 # ---------------------------------------------------------------------------
 # Decision 5: a watchdog keeps the pinned load right, not just at startup.
@@ -163,15 +198,18 @@ CONSOLE="$LOGDIR/console.log"  # llmster's console, chatty at DEBUG
 
 PORT=1234
 BIND=127.0.0.1
-MODEL_KEY="qwen4-35b-a3b-abliterated-ud"
-MODEL_IDENTIFIER="qwen4-35b"
-# 262144 of this model's 1048576 maximum, kept at what the 27B served so the
-# switch changes nothing for clients. Only 10 of 40 layers keep a KV cache (the
-# rest are linear attention), 2 KV heads at head_dim 256, ~20 KiB/token: a full
-# window is ~5 GiB per conversation against the 27B's ~16 GiB. Still allocated
-# as it fills and still not freed when a reply ends: see Decision 6. The whole
-# 1048576 window would cost ~20 GiB of KV and fit in RAM, but would leave
-# nothing for ComfyUI. `lms load --estimate-only` says 58.7 GiB for this load.
+MODEL_KEY="mistral-5-nano-95b-a7b-preview-abliterated"
+MODEL_IDENTIFIER="mistral5-nano"
+# 262144 of this model's 1048576 maximum, held at exactly what Qwen4 and the
+# 27B served before it so the switch changes nothing for clients -- in
+# particular openclaw.json's contextWindow is 262144, and asking for more than
+# the server pins is the "tokens to keep ... greater than the context length"
+# failure in Decision 5. Nano's KV is cheap: `lms load --estimate-only` says
+# 58.44 GiB at 131072 and 60.74 GiB at 262144, i.e. ~2.3 GiB for the extra
+# 128k, against 54.5 GiB of weights. Still allocated as it fills and still not
+# freed when a reply ends: see Decision 6. Note the estimate is taken against
+# currently free memory, so it reports "will fail to load" if a copy of the
+# model is already resident -- unload first, then estimate.
 CONTEXT_LENGTH=262144
 
 # The dictation cleanup model, see Decision 7. 8k is plenty: the prompt is one
@@ -231,7 +269,7 @@ lms server start --port $PORT --bind $BIND | while read -r l; do log "server: $l
 
 load_model() {
 	lms load "$MODEL_KEY" --identifier "$MODEL_IDENTIFIER" \
-		--context-length $CONTEXT_LENGTH --speculative-draft-mtp -y \
+		--context-length $CONTEXT_LENGTH -y \
 		| while read -r l; do log "load: $l"; done
 }
 

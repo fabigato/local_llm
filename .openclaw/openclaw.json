@@ -3,10 +3,10 @@
     "defaults": {
       "workspace": "/home/node/.openclaw/workspace",
       "model": {
-        "primary": "lmstudio/qwen4-35b"
+        "primary": "lmstudio/mistral5-nano"
       },
       "models": {
-        "lmstudio/qwen4-35b": {},
+        "lmstudio/mistral5-nano": {},
         "imageGenerationModel": {}
       },
       "imageGenerationModel": {
@@ -188,8 +188,8 @@
         },
         "models": [
           {
-            "id": "qwen4-35b",
-            "name": "Qwen4 35B-A3B SC117 abliterated UD-Q6_K_XL (LM Studio)",
+            "id": "mistral5-nano",
+            "name": "Mistral 5 Nano 95B-A7B grokked-it abliterated MXFP4-Q8_0 (LM Studio)",
             "reasoning": true,
             "input": [
               "text",
@@ -333,7 +333,7 @@
   },
   "meta": {
     "lastTouchedVersion": "2026.5.28",
-    "lastTouchedAt": "2026-12-12T17:16:34.720Z"
+    "lastTouchedAt": "2026-12-23T18:09:57.150Z"
   },
   "commands": {
     "ownerAllowFrom": [
