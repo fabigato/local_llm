@@ -210,7 +210,7 @@ services:
       # still too short for a 60k prompt plus a long consolidation reply.
       HINDSIGHT_API_LLM_PROVIDER: lmstudio
       HINDSIGHT_API_LLM_BASE_URL: http://host.docker.internal:1234/v1
-      HINDSIGHT_API_LLM_MODEL: mistral5-nano
+      HINDSIGHT_API_LLM_MODEL: qwen4-35b-a3b-abliterated-ud
       HINDSIGHT_API_LLM_MAX_CONCURRENT: 2
       HINDSIGHT_API_LLM_TIMEOUT: 900
       # Output caps, thinking included, same 32k as the agents. Defaults are

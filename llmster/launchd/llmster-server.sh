@@ -35,62 +35,45 @@
 # and the wrapper carries on waiting on llmster.
 #
 # ---------------------------------------------------------------------------
-# Decision 4: the model, and why MTP is off.
+# Decision 4: no big model is pinned. LM Studio selects, loads and evicts.
 #
-# grokked-it's abliterated Mistral 5 Nano (base mistralai/NemoChonk-Nano-95B-
-# A7B-Preview), GGUF tier MXFP4-Q8_0: routed experts MXFP4 exactly as Mistral
-# released them, every other tensor Q8_0 and abliterated. 51.3 GiB on disk,
-# 54.5 GiB resident. 95.2B total / 6.7B active MoE, 72 sublayers, 512 routed
-# experts (top-10) plus one shared, a GDP linear-attention hybrid, 1048576
-# maximum context, text and image in. Replaced SC117's abliterated
-# Qwen4-35B-A3B (UD-Q6_K_XL GGUF, 49.5 GiB) on 2026-12-23. Both predecessors
-# are still on disk; see the rollback note at the end of this block.
+# Until 2026-12-24 this script pinned one big model under an alias and a
+# watchdog kept it loaded. That is gone. Three settings in
+# ~/.lmstudio/settings.json (NOT .internal/) now do the whole job, verified
+# live that day:
 #
-# Why switch to a slower model: Artificial Analysis Intelligence Index 35.6
-# against Qwen4-35B-A3B's 24.7 (Mistral's own card, AA-run, max reasoning
-# effort; AA's published listing says 33 for Nano). Measured here, same
-# streaming harness, --parallel 4, decode timed after the first token, server
-# idle:
+#   defaultContextLength            {"type":"custom","value":262144}
+#   developer.unloadPreviousJITModelOnLoad   true   (was already true)
+#   justInTimeModelLoading          true   (.internal/http-server-config.json)
 #
-#   Qwen4-35B      GGUF Q6_K_XL    decode 47-73 tok/s  (MTP on, see below)
-#   Mistral 5 Nano GGUF MXFP4-Q8_0 decode 38.1 tok/s   TTFT 0.28-1.76 s
+# A request naming a MODEL KEY is JIT-loaded at defaultContextLength with a 60
+# minute TTL, and loading one JIT model unloads the previous one. So the big
+# models are mutually exclusive for free, evict themselves after an hour idle,
+# and come back at the right context. Measured: Nano resident, request qwen4's
+# key -> 19.9 s, ctx 262144, Nano evicted, cleanup untouched, 59% memory free.
 #
-# Nano's 38.1 is flat across prose, code and reasoning_effort high -- three
-# runs each inside 0.2 tok/s -- so there is no content-dependent range to
-# quote, unlike Qwen4. That is ~19% slower than Qwen4's prose rate, knowingly
-# traded for the intelligence gap above.
+# The two keys this machine serves:
 #
-# MTP is NOT enabled for this model, which is the opposite of the Qwen4
-# finding below. Measured 2026-12-23, both arms freshly loaded at 131072:
+#   mistral-5-nano-95b-a7b-preview-abliterated   58.52 GB, 449 tok/s prefill
+#   qwen4-35b-a3b-abliterated-ud                 53.11 GB, 986 tok/s prefill
 #
-#                        MTP off   MTP on
-#   free prose           38.1      31.6
-#   code                 38.1      34.4
-#   reasoning_effort high 37.9     31.0
+# They CANNOT both be resident: 58.52 + 53.11 + 3.28 = 114.9 GB of 128. That
+# happened on 2026-12-24 (swap full, 7% memory free) because one of them had
+# been loaded BY HAND -- unloadPreviousJITModelOnLoad only evicts the previous
+# *JIT* model. Hence the rule: never `lms load` a big model here. Load it by
+# asking for its key over the API, or JIT's bookkeeping loses track of it.
 #
-# A 10-19% penalty on every prompt. It is NOT a silent no-op the way MLX was:
-# the engine log does print "creating MTP draft context" naming the Nano file,
-# so the drafter genuinely runs -- it just never pays for itself at 6.7B
-# active. Do not copy --speculative-draft-mtp across from a Qwen4 load.
+# ALIASES ARE GONE for the big models, on purpose. An alias exists only while
+# its model is loaded, JIT cannot resolve one, and a request naming an unloaded
+# alias does NOT fail: on 2026-12-24 `{"model":"mistral5-nano"}` returned HTTP
+# 200 in 0.635 s answered by `cleanup`, the 4B dictation model, reporting
+# itself as such in the response. Clients therefore name model keys. `cleanup`
+# keeps its alias because it is always resident (Decision 7) and so can never
+# degrade that way.
 #
-# Requires the llama.cpp runtime >= 2.89.0 (llama.cpp b13489). 2.86.1 (b12973)
-# cannot load the arch at all: nemochonk support is PR #35028, merged
-# 2026-12-17, after that build. To check a runtime without downloading a
-# model, grep its binary: `strings libllama.dylib | grep nemochonk` hits on
-# 2.89.0 and is empty on 2.86.1.
-#
-# Vision needs mmproj-Mistral-5-Nano-95B-A7B-F16.gguf (3.3 GB) beside the
-# model file, exactly as the Qwen4 pin needed its own mmproj; without it
-# `lms ls --json` reports vision=false and image requests fail. Verified live
-# through the API on 2026-12-23 with a generated test image: three shapes with
-# the right colours and positions, both text strings read back verbatim. The
-# abliteration leaves the 512 routed experts untouched -- they write into the
-# 768-dim latent space, upstream of the edited up projection -- which is why
-# the experts stay MXFP4 as released and why the vision path survives it.
-#
-# Not fully uncensored, by the publisher's own measurement: explicit refusals
-# 39/40 -> 0, but 10 of 40 still return a sanitized substitute. Perplexity
-# 4.948 -> 5.032 against its own unmodified base.
+# MTP stays OFF for Nano and ON for qwen4, which is a per-model property --
+# another reason not to pin: a JIT load applies neither, and Nano measured a
+# 10-19% PENALTY with MTP (31.0-34.4 vs 38.1 tok/s) against qwen4's gain.
 #
 # --- the predecessor, kept because the GGUF-vs-MLX lesson still applies -----
 #
@@ -129,41 +112,30 @@
 # `lms ps` for `generating` and `docker logs hindsight` for `my_active:`
 # first. The Nano figures above were taken with hindsight live but idle.
 #
-# Rollback to Qwen4-35B-A3B: set MODEL_KEY back to
-# qwen4-35b-a3b-abliterated-ud, MODEL_IDENTIFIER to qwen4-35b, put
-# --speculative-draft-mtp back in load_model, and undo the alias rename in
-# ~/.hermes/config.yaml, ~/repos/local_llm/docker-compose.yml and
-# .openclaw/openclaw.json. Further back, the 27B is
-# qwen3.8-27b-huihui-abliterated-oq6e-mtp-mlx / qwen3.8-27b, no MTP.
+# Switching model is no longer a change to this file: name the other key in
+# the client, or pick it from hermes' /model, and JIT does the rest. The
+# clients that carry a default are ~/.hermes/config.yaml (plus
+# profiles/lili/config.yaml), ~/repos/local_llm/docker-compose.yml and
+# .openclaw/openclaw.json -- grep them for the old key when a model is
+# retired. The 27B, two models back, was
+# qwen3.8-27b-huihui-abliterated-oq6e-mtp-mlx, no MTP.
 #
 # ---------------------------------------------------------------------------
-# Decision 5: a watchdog keeps the pinned load right, not just at startup.
+# Decision 5: the watchdog now has exactly one job -- keep `cleanup` loaded.
+# (Decision 6, "idle KV is purged by reloading, not by a TTL", is retired: the
+# TTL does it now. The number is left unused so older notes still line up.)
 #
-# On 2026-11-09 only the model worker crashed (`Prediction failed: Error:
-# Channel Error`); llmster stayed up, so nothing re-ran the load below. Clients
-# ask for the pinned alias, which JIT can't resolve, so they got "No
-# models loaded" for 2.5 h. Then a request naming the full model key JIT-loaded
-# it with LM Studio's defaults (8192 context, 1 h TTL), and OpenClaw failed
-# with "tokens to keep ... greater than the context length".
+# It used to reload the pinned big model (the 2026-11-09 worker crash left
+# clients with "No models loaded" for 2.5 h) and purge idle KV by reloading
+# (the KV cache is not released when a reply ends). Both are now handled by
+# LM Studio itself: a JIT TTL unload frees weights and KV together, and a
+# missing big model is simply JIT-loaded by the next request naming its key.
 #
-# Every WATCH_EVERY seconds the watchdog reloads the alias if it's missing, has
-# the wrong context or has a TTL, and unloads any other copy of the same model
-# key (a stray JIT load would hold another 22 GiB). Other models are left
-# alone. A failed load backs off RETRY_AFTER. Touch PAUSE_FILE to unload the
-# model by hand (e.g. to give ComfyUI the memory) without it coming back.
-#
-# ---------------------------------------------------------------------------
-# Decision 6: idle KV is purged by reloading, not by a TTL.
-#
-# The KV cache is NOT released when a reply ends. Measured 2026-11-09: worker
-# 24 GB idle, 38 GB during a 60k-token request, still 27 GB a minute after it.
-# Each of the 4 slots keeps its last conversation, so forgotten full-context
-# chats could pin ~64 GiB. LM Studio has no call to drop it short of unloading.
-#
-# A TTL would unload the weights too, and then the next alias request fails
-# (see Decision 5). Instead, after PURGE_IDLE with no request, and only if the
-# worker holds more than PURGE_SLACK over the weights, the watchdog unloads and
-# immediately reloads: ~25 s of downtime when nobody is using it, weights stay.
+# What is NOT handled is `cleanup`, which is loaded by hand precisely so JIT
+# eviction cannot touch it -- so nothing would bring it back. Every
+# WATCH_EVERY seconds the watchdog reloads it if missing or at the wrong
+# context, and does nothing else. A failed load backs off RETRY_AFTER. Touch
+# PAUSE_FILE to stop it acting.
 #
 # ---------------------------------------------------------------------------
 # Decision 7: the dictation cleanup model is pinned here too.
@@ -177,8 +149,11 @@
 # Handy's 60 s timeout, so Handy pasted the raw transcript a minute late.
 #
 # Decision 3's "JIT loading means a request naming any downloaded model loads
-# it on demand" is the escape hatch for *model keys*, not for aliases. Both
-# aliases this machine serves are therefore pinned and watched here.
+# it on demand" is the escape hatch for *model keys*, not for aliases -- which
+# is exactly why the big models now use keys (Decision 4) and why `cleanup`,
+# the one alias left, has to be pinned and watched here. Loading it by hand
+# also keeps it out of unloadPreviousJITModelOnLoad's reach, so switching big
+# model never takes dictation down with it.
 
 set -u
 
@@ -198,30 +173,14 @@ CONSOLE="$LOGDIR/console.log"  # llmster's console, chatty at DEBUG
 
 PORT=1234
 BIND=127.0.0.1
-MODEL_KEY="mistral-5-nano-95b-a7b-preview-abliterated"
-MODEL_IDENTIFIER="mistral5-nano"
-# 262144 of this model's 1048576 maximum, held at exactly what Qwen4 and the
-# 27B served before it so the switch changes nothing for clients -- in
-# particular openclaw.json's contextWindow is 262144, and asking for more than
-# the server pins is the "tokens to keep ... greater than the context length"
-# failure in Decision 5. Nano's KV is cheap: `lms load --estimate-only` says
-# 58.44 GiB at 131072 and 60.74 GiB at 262144, i.e. ~2.3 GiB for the extra
-# 128k, against 54.5 GiB of weights. Still allocated as it fills and still not
-# freed when a reply ends: see Decision 6. Note the estimate is taken against
-# currently free memory, so it reports "will fail to load" if a copy of the
-# model is already resident -- unload first, then estimate.
-CONTEXT_LENGTH=262144
-
 # The dictation cleanup model, see Decision 7. 8k is plenty: the prompt is one
 # transcript plus the cleanup instructions, and Handy sends no history.
 CLEANUP_KEY="qwen3-4b-instruct-2507-mlx"
 CLEANUP_IDENTIFIER="cleanup"
 CLEANUP_CONTEXT_LENGTH=8192
 
-# Watchdog, see Decisions 5 and 6.
+# Watchdog, see Decision 5. It only maintains `cleanup`.
 WATCH_EVERY=30                     # seconds between checks
-PURGE_IDLE=3600                    # purge KV after this long with no request
-PURGE_SLACK=$((2 * 1024 ** 3))     # ...if the worker holds this much over the weights
 RETRY_AFTER=300                    # back-off after a failed load
 PAUSE_FILE="$HOME/.lmstudio/watchdog.pause"   # touch it to stop the watchdog acting
 
@@ -267,12 +226,6 @@ done
 
 lms server start --port $PORT --bind $BIND | while read -r l; do log "server: $l"; done
 
-load_model() {
-	lms load "$MODEL_KEY" --identifier "$MODEL_IDENTIFIER" \
-		--context-length $CONTEXT_LENGTH -y \
-		| while read -r l; do log "load: $l"; done
-}
-
 load_cleanup() {
 	lms load "$CLEANUP_KEY" --identifier "$CLEANUP_IDENTIFIER" \
 		--context-length $CLEANUP_CONTEXT_LENGTH -y | while read -r l; do log "load(cleanup): $l"; done
@@ -298,71 +251,27 @@ print(st, m.get("lastUsedTime") or 0, m.get("sizeBytes") or 0, *stray)
 ' "$1" "$2" "$3"
 }
 
-# Largest phys_footprint among model workers, in bytes.
-worker_bytes() {
-	local pid max=0 b
-	for pid in $(pgrep -f 'lib/llmworker.js'); do
-		b=$(footprint -f bytes $pid 2>/dev/null | awk '/phys_footprint:/{print $2; exit}')
-		(( ${b:-0} > max )) && max=$b
-	done
-	print $max
-}
-
 watchdog() {
-	# next_*: back-offs, so an action that silently fails isn't retried every tick.
-	local st used size stray cst crest next_try=0 next_stray=0 next_purge=0 next_cleanup=0 now
+	# next_cleanup: a back-off, so a silently failing load isn't retried every tick.
+	local cst crest next_cleanup=0 now
 	while sleep $WATCH_EVERY; do
 		[[ -e $PAUSE_FILE ]] && continue
-		read -r st used size stray <<<"$(model_state "$MODEL_KEY" "$MODEL_IDENTIFIER" $CONTEXT_LENGTH)"
 		now=$(date +%s)
-
-		# The cleanup alias (Decision 7). Checked before the big model's case
-		# below, which uses `continue`. It is left out of the KV purge: 8k of
-		# context over 3 GiB of weights has nothing worth reclaiming.
-		if (( now >= next_cleanup )); then
-			# Two names on purpose: `read` with a single variable swallows the
-			# whole line, state and counters together, and then no [[ ]] below
-			# ever matches.
-			read -r cst crest <<<"$(model_state "$CLEANUP_KEY" "$CLEANUP_IDENTIFIER" $CLEANUP_CONTEXT_LENGTH)"
-			if [[ $cst == missing || $cst == wrong ]]; then
-				log "watchdog: '$CLEANUP_IDENTIFIER' is $cst, reloading"
-				[[ $cst == wrong ]] && lms unload "$CLEANUP_IDENTIFIER" | while read -r l; do log "unload: $l"; done
-				load_cleanup
-				[[ $(model_state "$CLEANUP_KEY" "$CLEANUP_IDENTIFIER" $CLEANUP_CONTEXT_LENGTH) == ok* ]] ||
-					{ log "watchdog: cleanup reload failed, retry in ${RETRY_AFTER}s"; next_cleanup=$((now + RETRY_AFTER)); }
-			fi
+		(( now < next_cleanup )) && continue
+		# Two names on purpose: `read` with a single variable swallows the
+		# whole line, state and counters together, and then no [[ ]] below
+		# ever matches.
+		read -r cst crest <<<"$(model_state "$CLEANUP_KEY" "$CLEANUP_IDENTIFIER" $CLEANUP_CONTEXT_LENGTH)"
+		if [[ $cst == missing || $cst == wrong ]]; then
+			log "watchdog: '$CLEANUP_IDENTIFIER' is $cst, reloading"
+			[[ $cst == wrong ]] && lms unload "$CLEANUP_IDENTIFIER" | while read -r l; do log "unload: $l"; done
+			load_cleanup
+			[[ $(model_state "$CLEANUP_KEY" "$CLEANUP_IDENTIFIER" $CLEANUP_CONTEXT_LENGTH) == ok* ]] ||
+				{ log "watchdog: cleanup reload failed, retry in ${RETRY_AFTER}s"; next_cleanup=$((now + RETRY_AFTER)); }
 		fi
-
-		if [[ -n $stray ]] && (( now >= next_stray )); then
-			for s in ${=stray}; do
-				log "watchdog: unloading stray copy '$s'"
-				lms unload "$s" | while read -r l; do log "unload: $l"; done
-			done
-			next_stray=$((now + RETRY_AFTER))
-		fi
-
-		case $st in
-		missing|wrong)
-			(( now < next_try )) && continue
-			log "watchdog: '$MODEL_IDENTIFIER' is $st, reloading"
-			[[ $st == wrong ]] && lms unload "$MODEL_IDENTIFIER" | while read -r l; do log "unload: $l"; done
-			load_model
-			[[ $(model_state "$MODEL_KEY" "$MODEL_IDENTIFIER" $CONTEXT_LENGTH) == ok* ]] || { log "watchdog: reload failed, retry in ${RETRY_AFTER}s"; next_try=$((now + RETRY_AFTER)); }
-			;;
-		ok)
-			(( now >= next_purge && used > 0 && now - used / 1000 >= PURGE_IDLE )) || continue
-			local held=$(worker_bytes)
-			(( held > size + PURGE_SLACK )) || continue
-			log "watchdog: idle $(( (now - used / 1000) / 60 )) min, worker $((held / 1024 ** 2)) MiB vs weights $((size / 1024 ** 2)) MiB; reloading to free KV"
-			next_purge=$((now + PURGE_IDLE))
-			lms unload "$MODEL_IDENTIFIER" | while read -r l; do log "unload: $l"; done
-			load_model
-			;;
-		esac
 	done
 }
 
-load_model
 load_cleanup
 
 watchdog &
